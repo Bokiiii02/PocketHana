@@ -760,7 +760,7 @@ struct Index {
       }
       this.lastShareSeq = data.seq;
       // 同步清空（防重复）+ 注入，失败写回重试
-      clearShareSync(this.getUIContext().getHostContext() as common.UIAbilityContext);
+      clearShareSync(this.getUIContext().getHostContext() as common.UIAbilityContext, data);
       if (data.text.length > 0) {
         hilog.info(DOMAIN, TAG, 'share text inject seq=%{public}d', data.seq);
         this.injectTextToEditor(data.text);

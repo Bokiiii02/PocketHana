@@ -2,6 +2,7 @@
  * Hanako 壳 · 图片操作
  * base64 图片：保存到相册（系统保存对话框）、复制到剪贴板、系统分享
  */
+import { util } from '@kit.ArkTS';
 import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import { pasteboard } from '@kit.BasicServicesKit';
 import { image } from '@kit.ImageKit';
@@ -52,13 +53,16 @@ export function writeTempFile(context: Context, name: string, bytes: Uint8Array)
 /** 保存图片（系统保存对话框，DocumentViewPicker 为 skill 推荐保存 API） */
 export async function saveBase64ToLibrary(context: Context, b64: string, name: string): Promise<void> {
   try {
-    const bytes: Uint8Array = base64ToBytes(b64);
     const docPicker = new picker.DocumentViewPicker(context);
     const uris: string[] = await docPicker.save({ newFileNames: [name] });
     if (uris.length > 0) {
-      const f = fileIo.openSync(uris[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
-      fileIo.writeSync(f.fd, bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
-      fileIo.closeSync(f);
+      const bytes: Uint8Array = await new util.Base64Helper().decode(b64);
+      const f: fileIo.File = await fileIo.open(uris[0], fileIo.OpenMode.READ_WRITE | fileIo.OpenMode.TRUNC);
+      try {
+        await fileIo.write(f.fd, bytes.buffer, { length: bytes.byteLength });
+      } finally {
+        await fileIo.close(f);
+      }
     }
   } catch (e) {
     hilog.warn(DOMAIN, TAG, 'saveBase64ToLibrary failed: %{public}s', JSON.stringify(e));

@@ -25,6 +25,7 @@ export class ShareFileItem {
 export class SharePayload {
   text: string = '';
   files: ShareFileItem[] = [];
+  filesJson: string = '';
   seq: number = 0;
 }
 
@@ -72,18 +73,21 @@ export async function writeShareFiles(context: Context, items: ShareFileItem[]):
 }
 
 /** 同步清空分享记录（putSync 立即生效，防轮询重复注入），flush 后台落盘 */
-export function clearShareSync(context: Context): void {
+export function clearShareSync(context: Context, payload: SharePayload): void {
   try {
     const store = preferences.getPreferencesSync(context, { name: STORE });
-    const filesJson: string = store.getSync(KEY_FILES, '') as string;
-    store.putSync(KEY_TEXT, '');
-    store.putSync(KEY_FILES, '');
-    store.putSync(KEY_SEQ, 0);
-    store.flush().catch((err: Error) => {
-      hilog.warn(DOMAIN, TAG, 'clearShareSync flush failed: %{public}s', JSON.stringify(err));
-    });
-    if (filesJson.length > 0) {
-      const list: ShareFileItem[] = JSON.parse(filesJson) as ShareFileItem[];
+    // 读取期间若收到新分享，保留新记录，只删除本次读取的临时文件。
+    if (store.getSync(KEY_SEQ, 0) === payload.seq && store.getSync(KEY_FILES, '') === payload.filesJson &&
+      store.getSync(KEY_TEXT, '') === payload.text) {
+      store.putSync(KEY_TEXT, '');
+      store.putSync(KEY_FILES, '');
+      store.putSync(KEY_SEQ, 0);
+      store.flush().catch((err: Error) => {
+        hilog.warn(DOMAIN, TAG, 'clearShareSync flush failed: %{public}s', JSON.stringify(err));
+      });
+    }
+    if (payload.filesJson.length > 0) {
+      const list: ShareFileItem[] = JSON.parse(payload.filesJson) as ShareFileItem[];
       for (const it of list) {
         try {
           fileIo.unlinkSync(it.path);
@@ -103,22 +107,21 @@ export async function readShare(context: Context): Promise<SharePayload> {
   const payload: SharePayload = new SharePayload();
   try {
     const store = await preferences.getPreferences(context, { name: STORE });
-    const text: string = (await store.get(KEY_TEXT, '')) as string;
-    const filesJson: string = (await store.get(KEY_FILES, '')) as string;
+    payload.text = (await store.get(KEY_TEXT, '')) as string;
+    payload.filesJson = (await store.get(KEY_FILES, '')) as string;
     payload.seq = (await store.get(KEY_SEQ, 0)) as number;
-    if (text.length > 0) {
-      payload.text = text;
+    if (payload.text.length > 0) {
       hilog.info(DOMAIN, TAG, 'share read text');
     }
-    if (filesJson.length > 0) {
-      const list: ShareFileItem[] = JSON.parse(filesJson) as ShareFileItem[];
+    if (payload.filesJson.length > 0) {
+      const list: ShareFileItem[] = JSON.parse(payload.filesJson) as ShareFileItem[];
       for (const it of list) {
         try {
           const item: ShareFileItem = new ShareFileItem();
           item.path = it.path;
           item.name = it.name;
           item.type = it.type;
-          item.b64 = fileIo.readTextSync(it.path);
+          item.b64 = await fileIo.readText(it.path);
           payload.files.push(item);
         } catch (e) {
           hilog.warn(DOMAIN, TAG, 'read share file failed: %{public}s', JSON.stringify(e));
