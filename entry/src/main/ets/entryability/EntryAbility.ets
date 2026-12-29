@@ -17,12 +17,13 @@ import { AbilityConstant, ConfigurationConstant, UIAbility, Want } from '@kit.Ab
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { window } from '@kit.ArkUI';
 import { systemShare } from '@kit.ShareKit';
+import { util } from '@kit.ArkTS';
 import { fileIo } from '@kit.CoreFileKit';
 import { notificationManager } from '@kit.NotificationKit';
 import { pushService, pushCommon } from '@kit.PushKit';
 import { BusinessError } from '@kit.BasicServicesKit';
 import { writeShareFiles, writeShareText, ShareFileItem } from '../service/ShareBridge';
-import { toBase64, guessMime, detectImageType, extForType } from '../service/ShareUtil';
+import { guessMime, detectImageType, extForType } from '../service/ShareUtil';
 import { PushBridge } from '../service/PushBridge';
 
 const DOMAIN = 0x0000;
@@ -105,7 +106,7 @@ export default class EntryAbility extends UIAbility {
         return;
       }
       hilog.info(SHARE_DOMAIN, SHARE_TAG, 'system share launch, want.uri=%{public}s', want.uri ?? '');
-      systemShare.getSharedData(want).then((data: systemShare.SharedData) => {
+      systemShare.getSharedData(want).then(async (data: systemShare.SharedData): Promise<void> => {
         const records: Array<systemShare.SharedRecord> = data.getRecords();
         hilog.info(SHARE_DOMAIN, SHARE_TAG, 'share records: %{public}d', records.length);
         const files: ShareFileItem[] = [];
@@ -117,7 +118,7 @@ export default class EntryAbility extends UIAbility {
         for (let i = 0; i < take; i++) {
           const rec = records[i];
           if (rec.uri !== undefined && rec.uri.length > 0) {
-            const item: ShareFileItem | null = this.readShareFileItem(rec.uri);
+            const item: ShareFileItem | null = await this.readShareFileItem(rec.uri);
             if (item !== null) {
               files.push(item);
             }
@@ -144,20 +145,24 @@ export default class EntryAbility extends UIAbility {
   }
 
   /** 读取分享文件：magic bytes 检测图片类型，base64 暂存 path 字段 */
-  private readShareFileItem(uri: string): ShareFileItem | null {
+  private async readShareFileItem(uri: string): Promise<ShareFileItem | null> {
     try {
-      const f = fileIo.openSync(uri);
-      const size: number = fileIo.statSync(f.fd).size;
-      if (size <= 0 || size > MAX_SHARE_BYTES) {
-        fileIo.closeSync(f);
-        hilog.warn(SHARE_DOMAIN, SHARE_TAG, 'share file size invalid: %{public}d', size);
-        return null;
+      const f: fileIo.File = await fileIo.open(uri);
+      let size: number;
+      let buf: ArrayBuffer;
+      try {
+        size = (await fileIo.stat(f.fd)).size;
+        if (size <= 0 || size > MAX_SHARE_BYTES) {
+          hilog.warn(SHARE_DOMAIN, SHARE_TAG, 'share file size invalid: %{public}d', size);
+          return null;
+        }
+        buf = new ArrayBuffer(size);
+        await fileIo.read(f.fd, buf);
+      } finally {
+        await fileIo.close(f);
       }
-      const buf = new ArrayBuffer(size);
-      fileIo.readSync(f.fd, buf);
-      fileIo.closeSync(f);
-      const bytes = new Uint8Array(buf);
-      const b64: string = toBase64(bytes);
+      const bytes: Uint8Array = new Uint8Array(buf);
+      const b64: string = await new util.Base64Helper().encodeToString(bytes);
       let name: string = uri.split('/').pop() || 'share';
       let type: string = detectImageType(bytes);
       if (type.length > 0) {
